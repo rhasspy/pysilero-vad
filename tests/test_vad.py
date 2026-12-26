@@ -1,4 +1,5 @@
 import wave
+from array import array
 from pathlib import Path
 from typing import Union
 
@@ -87,6 +88,40 @@ def test_process_chunks_partial(num_chunks: int, extra_bytes: int) -> None:
 
     vad = SileroVoiceActivityDetector()
     assert len(list(vad.process_chunks(audio))) == num_chunks
+
+
+def _pcm_view(audio: bytes, kind: str) -> memoryview:
+    if kind == "int16":
+        return memoryview(audio).cast("h")
+    if kind == "strided":
+        interleaved = bytearray(2 * len(audio))
+        interleaved[::2] = audio
+        return memoryview(interleaved)[::2]
+    return memoryview(audio)
+
+
+@pytest.mark.parametrize("view_kind", ["bytes", "int16", "strided"])
+def test_process_chunk_pcm_memoryview(view_kind: str) -> None:
+    vad = SileroVoiceActivityDetector()
+    samples = range(-8000, -8000 + vad.chunk_samples() * 31, 31)
+    audio = array("h", samples).tobytes()
+    expected = vad.process_chunk(audio)
+    vad.reset()
+    assert vad(_pcm_view(audio, view_kind)) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("view_kind", ["bytes", "int16", "strided"])
+def test_process_chunks_pcm_memoryview(view_kind: str) -> None:
+    vad = SileroVoiceActivityDetector()
+    num_samples = 2 * vad.chunk_samples() + 1
+    pcm = ((i * 227) % 65001 - 32500 for i in range(num_samples))
+    audio = array("h", pcm).tobytes()
+    expected = list(vad.process_chunks(audio))
+    assert len(expected) == 2  # Ignore the trailing partial chunk.
+    vad.reset()
+    assert list(vad.process_chunks(_pcm_view(audio, view_kind))) == pytest.approx(
+        expected
+    )
 
 
 def test_cpu_features() -> None:

@@ -26,6 +26,11 @@ _CHUNK_BYTES: Final = _CHUNK_SAMPLES * 2  # 16-bit
 _LOGGER = logging.getLogger()
 
 
+def _pcm_bytes(audio: memoryview) -> Union[bytes, memoryview]:
+    # Slice and count bytes, regardless of the memoryview's sample format.
+    return audio.cast("B") if audio.c_contiguous else audio.tobytes()
+
+
 class InvalidChunkSizeError(Exception):
     """Error raised when chunk size is not correct."""
 
@@ -65,11 +70,16 @@ class SileroVoiceActivityDetector:
 
         Audio *must* be 512 samples of 16Khz 16-bit mono PCM.
         """
+        if isinstance(audio, memoryview):
+            audio = _pcm_bytes(audio)
+
         if len(audio) != _CHUNK_BYTES:
             # Window size is fixed at 512 samples in v5
             raise InvalidChunkSizeError
 
-        audio_array = [sample / _MAX_WAV for sample in array("h", audio)]
+        samples = array("h")
+        samples.frombytes(audio)
+        audio_array = [sample / _MAX_WAV for sample in samples]
 
         return self.process_samples(audio_array)
 
@@ -93,6 +103,9 @@ class SileroVoiceActivityDetector:
         One probability is returned for each full chunk of 512 samples;
         a partial chunk at the end is ignored.
         """
+        if isinstance(audio, memoryview):
+            audio = _pcm_bytes(audio)
+
         if len(audio) < _CHUNK_BYTES:
             # Window size is fixed at 512 samples in v5
             raise InvalidChunkSizeError
